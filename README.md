@@ -51,6 +51,9 @@ magpie 的 loop prompt 只有几句话，起作用的是环境和标准。loop �
    loop-sdlc start /path/to/project               # 只开 issues
    loop-sdlc start /path/to/project retro         # 再开复盘
    loop-sdlc start /path/to/project issues=10m    # 改间隔
+   # 无人值守时 Claude Code 每条命令都会等确认，要跳过确认（.claude/settings.json 的 deny 仍然生效）：
+   LOOP_CLAUDE_ARGS="--model claude-sonnet-5-5 --effort high --permission-mode bypassPermissions" \
+     loop-sdlc start /path/to/project
    loop-sdlc status /path/to/project
    tmux attach -t loop-project-issues
    ```

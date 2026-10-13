@@ -90,6 +90,9 @@ expect "start 默认只启动 issues" "[[ \$(grep -c new-session $T/tmux.log) ==
 : >"$T/tmux.log"
 "$BIN" start "$repo" retro=12h feedback >/dev/null
 expect "start 可以改间隔" "grep -q '/loop 12h 按 docs/loops/retro.md' $T/tmux.log && grep -q '/loop 30m 按 docs/loops/feedback.md' $T/tmux.log"
+: >"$T/tmux.log"
+LOOP_CLAUDE_ARGS="--model m1 --effort high" "$BIN" start "$repo" >/dev/null
+expect "LOOP_CLAUDE_ARGS 传给 claude" "grep -q 'claude --model m1 --effort high /loop 15m' $T/tmux.log"
 expect "start 拒绝不认识的 loop" "! '$BIN' start $repo nope 2>/dev/null"
 rm "$repo/docs/loops/feedback.md"
 expect "缺 loop 文件时 start 失败" "! '$BIN' start $repo feedback 2>/dev/null"

@@ -4,7 +4,7 @@
 
 ## 命令
 
-<!-- TODO：填好再启动 loop。loop-sdlc doctor 会检查这里还有没有 TODO。 -->
+<!-- 把下面的占位符换成真实命令再启动 loop，loop-sdlc doctor 会检查有没有漏填。 -->
 - 安装依赖：`TODO`
 - 全量测试：`loop-sdlc test-lock TODO`（全量测试和 E2E 一律包在 test-lock 里，一次只跑一个）
 - 单个测试：`TODO`

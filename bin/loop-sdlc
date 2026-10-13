@@ -39,7 +39,8 @@ usage() {
 
 运行 loop
   start <目标仓库> [issues|feedback|retro|all|<名>=<间隔>]...
-                                  在 tmux 里启动 Claude Code 的 /loop，默认只启动 issues
+                                  在 tmux 里启动 Claude Code 的 /loop，默认只启动 issues；
+                                  LOOP_CLAUDE_ARGS 里的参数原样传给 claude
   stop <目标仓库> [名...]          停掉 loop，不给名字就全停
   status <目标仓库>               列出在跑的 loop 和认领
 
@@ -199,6 +200,9 @@ cmd_start() {
   command -v tmux >/dev/null || die "没有 tmux"
   command -v claude >/dev/null || die "没有 claude（Claude Code）"
   local name arg w interval sess
+  # 给 claude 的额外参数，例如 "--model claude-sonnet-5-5 --effort high --permission-mode bypassPermissions"
+  local -a extra=()
+  read -r -a extra <<<"${LOOP_CLAUDE_ARGS:-}"
   name=$(project_of "$target")
   local -a which=("$@")
   ((${#which[@]})) || which=(issues)
@@ -213,8 +217,8 @@ cmd_start() {
       echo "$sess 已在运行"
       continue
     fi
-    tmux new-session -d -s "$sess" -c "$target" -e "LOOP_SESSION=$sess" \
-      claude "/loop $interval 按 docs/loops/$w.md 执行一轮"
+    tmux new-session -d -s "$sess" -c "$target" -e "LOOP_SESSION=$sess" -e "PATH=$PATH" \
+      claude "${extra[@]}" "/loop $interval 按 docs/loops/$w.md 执行一轮"
     echo "已启动 $sess（每 $interval 一轮）：tmux attach -t $sess"
   done
 }
