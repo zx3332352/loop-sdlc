@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# loop-sdlc：把 magpie 式的 loop 开发套件装进目标仓库，并提供 loop 运行中要用的小工具
+# （认领、测试锁、启动和停止 loop）。说明见仓库的 README.md。
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+CLAIMS_HOME=${LOOP_CLAIMS_HOME:-$HOME/.loop-claims}
+CLAIM_STALE_HOURS=${LOOP_CLAIM_STALE_HOURS:-6}
+LOCK_DIR=${LOOP_LOCK_DIR:-/tmp}
+# loop 名|默认间隔
+LOOP_SPECS=("issues|15m" "feedback|30m" "retro|24h")
+# install --force 也不覆盖：这两个文件存的是积累下来的内容
+KEEP_ON_FORCE=("LESSONS.md" "docs/decisions.md")
+LABELS=(
+  "triaged|0e8a16|已分诊，结论在评论里"
+  "in-progress|1d76db|有 loop 认领，正在处理"
+  "needs-info|fbca04|等提交人补充信息"
+  "awaiting-confirmation|5319e7|已修复，等提交人确认"
+  "regression|b60205|修过又出现"
+  "duplicate|cfd3d7|与已有 issue 重复"
+  "wontfix|ffffff|决定不做，原因在评论里"
+  "bug|d73a4a|缺陷"
+  "feature|a2eeef|需求"
+)
+
+die() {
+  echo "loop-sdlc: $*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+用法：loop-sdlc <命令> [参数]
+
+装进项目
+  install <目标仓库> [--force]     复制 template/ 到目标仓库，已存在的文件跳过
+  labels <owner/repo>             在 GitHub 上建好状态标签（可重复执行）
+  doctor <目标仓库>               检查规则文件、工具和标签
+
+运行 loop
+  start <目标仓库> [issues|feedback|retro|all|<名>=<间隔>]...
+                                  在 tmux 里启动 Claude Code 的 /loop，默认只启动 issues
+  stop <目标仓库> [名...]          停掉 loop，不给名字就全停
+  status <目标仓库>               列出在跑的 loop 和认领
+
+loop 里调用（在目标仓库或它的 worktree 里执行）
+  claim <任务> [模块...]          认领。0 成功，2 别人在做，3 模块与别人重叠
+  heartbeat <任务>                刷新认领时间，长任务中途调用
+  release <任务>                  释放认领
+  claims                          列出认领
+  test-lock <命令...>             拿到本项目的测试锁再执行命令
+
+<任务> 是 issue 号，或者 retro-20261013 这类名字。
+EOF
+}
+
+# 项目名取主仓库目录名，worktree 里执行也得到同一个名字
+project_of() {
+  local common
+  common=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
+    die "${1:-.} 不是 git 仓库"
+  basename "$(dirname "$common")"
+}
+
+valid_task() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }
+
+cmd_install() {
+  local target="" force=0
+  while (($#)); do
+    case $1 in
+    --force) force=1 ;;
+    -*) die "未知参数 $1" ;;
+    *) target=$1 ;;
+    esac
+    shift
+  done
+  [[ -n $target ]] || die "用法：loop-sdlc install <目标仓库> [--force]"
+  local name src rel dst copied=0 skipped=0
+  name=$(project_of "$target")
+  while IFS= read -r -d '' src; do
+    rel=${src#"$ROOT/template/"}
+    dst=$target/$rel
+    if [[ -e $dst ]] && { ((force == 0)) || [[ " ${KEEP_ON_FORCE[*]} " == *" $rel "* ]]; }; then
+      echo "跳过（已存在）：$rel"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    mkdir -p "$(dirname "$dst")"
+    sed "s/{{PROJECT}}/$name/g" "$src" >"$dst"
+    echo "写入：$rel"
+    copied=$((copied + 1))
+  done < <(find "$ROOT/template" -type f -print0 | sort -z)
+  echo "完成：写入 $copied 个，跳过 $skipped 个。下一步：填好 AGENTS.md、docs/environments.md 里的 TODO。"
+}
+
+cmd_labels() {
+  local repo=${1:-} l name color desc
+  [[ -n $repo ]] || die "用法：loop-sdlc labels <owner/repo>"
+  for l in "${LABELS[@]}"; do
+    IFS='|' read -r name color desc <<<"$l"
+    gh label create "$name" --repo "$repo" --color "$color" --description "$desc" --force >/dev/null
+    echo "标签：$name"
+  done
+}
+
+claims_dir() { echo "$CLAIMS_HOME/$(project_of "${1:-.}")"; }
+is_stale() { [[ -n $(find "$1/owner" -mmin "+$((CLAIM_STALE_HOURS * 60))" 2>/dev/null) ]]; }
+owner_line() { cat "$1/owner" 2>/dev/null || echo "（无 owner 文件）"; }
+
+cmd_claim() {
+  local task=${1:-}
+  valid_task "$task" || die "用法：loop-sdlc claim <任务> [模块...]"
+  shift
+  local dir mine other a b
+  dir=$(claims_dir .)
+  mkdir -p "$dir"
+  # 一把锁包住"查重叠 + 建目录"，两个会话同时认领只会有一个成功
+  exec 9>"$dir/.lock"
+  flock 9
+  mine=$dir/$task
+  if [[ -d $mine ]]; then
+    if is_stale "$mine"; then
+      echo "接管超过 ${CLAIM_STALE_HOURS} 小时没有心跳的认领 $task（$(owner_line "$mine")）"
+      rm -rf "${mine:?}"
+    else
+      echo "$task 已被认领：$(owner_line "$mine")"
+      return 2
+    fi
+  fi
+  for other in "$dir"/*/; do
+    [[ -d $other ]] || continue
+    other=${other%/}
+    is_stale "$other" && continue
+    for a in "$@"; do
+      while IFS= read -r b; do
+        if [[ -n $b && $a == "$b" ]]; then
+          echo "模块 $a 正由 $(basename "$other") 改动，先不做"
+          return 3
+        fi
+      done <"$other/areas"
+    done
+  done
+  mkdir "$mine"
+  if (($#)); then printf '%s\n' "$@" >"$mine/areas"; else : >"$mine/areas"; fi
+  printf 'session=%s host=%s since=%s\n' "${LOOP_SESSION:-unknown}" "$(hostname)" "$(date -Is)" >"$mine/owner"
+  echo "已认领 $task"
+}
+
+cmd_heartbeat() {
+  local task=${1:-} f
+  valid_task "$task" || die "用法：loop-sdlc heartbeat <任务>"
+  f=$(claims_dir .)/$task/owner
+  [[ -f $f ]] || die "$task 没有认领"
+  touch "$f"
+}
+
+cmd_release() {
+  local task=${1:-} dir
+  valid_task "$task" || die "用法：loop-sdlc release <任务>"
+  dir=$(claims_dir .)
+  if [[ -d $dir/$task ]]; then
+    rm -rf "${dir:?}/$task"
+    echo "已释放 $task"
+  else
+    echo "$task 没有认领"
+  fi
+}
+
+cmd_claims() {
+  local dir c mark
+  dir=$(claims_dir .)
+  for c in "$dir"/*/; do
+    [[ -d $c ]] || continue
+    c=${c%/}
+    mark=""
+    is_stale "$c" && mark="（已过期，可接管）"
+    echo "$(basename "$c")$mark  $(owner_line "$c")  模块：$(paste -sd, "$c/areas")"
+  done
+}
+
+cmd_test_lock() {
+  (($#)) || die "用法：loop-sdlc test-lock <命令...>"
+  flock -w "${LOOP_LOCK_WAIT:-3600}" "$LOCK_DIR/loop-sdlc-$(project_of .)-test.lock" "$@"
+}
+
+interval_of() {
+  local s
+  for s in "${LOOP_SPECS[@]}"; do
+    [[ ${s%%|*} == "$1" ]] && { echo "${s#*|}"; return 0; }
+  done
+  return 1
+}
+
+cmd_start() {
+  local target=${1:-}
+  [[ -n $target ]] || die "用法：loop-sdlc start <目标仓库> [issues|feedback|retro|all|<名>=<间隔>]..."
+  shift
+  target=$(cd "$target" && pwd)
+  command -v tmux >/dev/null || die "没有 tmux"
+  command -v claude >/dev/null || die "没有 claude（Claude Code）"
+  local name arg w interval sess
+  name=$(project_of "$target")
+  local -a which=("$@")
+  ((${#which[@]})) || which=(issues)
+  [[ ${which[0]} == all ]] && which=(issues feedback retro)
+  for arg in "${which[@]}"; do
+    w=${arg%%=*}
+    interval_of "$w" >/dev/null || die "没有叫 $w 的 loop"
+    if [[ $arg == *=* ]]; then interval=${arg#*=}; else interval=$(interval_of "$w"); fi
+    [[ -f $target/docs/loops/$w.md ]] || die "缺少 $target/docs/loops/$w.md，先运行 loop-sdlc install"
+    sess="loop-$name-$w"
+    if tmux has-session -t "=$sess" 2>/dev/null; then
+      echo "$sess 已在运行"
+      continue
+    fi
+    tmux new-session -d -s "$sess" -c "$target" -e "LOOP_SESSION=$sess" \
+      claude "/loop $interval 按 docs/loops/$w.md 执行一轮"
+    echo "已启动 $sess（每 $interval 一轮）：tmux attach -t $sess"
+  done
+}
+
+cmd_stop() {
+  local target=${1:-} name sess w
+  [[ -n $target ]] || die "用法：loop-sdlc stop <目标仓库> [名...]"
+  shift
+  name=$(project_of "$target")
+  local -a which=("$@")
+  ((${#which[@]})) || which=(issues feedback retro)
+  for w in "${which[@]}"; do
+    sess="loop-$name-$w"
+    if tmux kill-session -t "=$sess" 2>/dev/null; then echo "已停止 $sess"; fi
+  done
+}
+
+cmd_status() {
+  local target=${1:-} name
+  [[ -n $target ]] || die "用法：loop-sdlc status <目标仓库>"
+  name=$(project_of "$target")
+  echo "loop："
+  tmux ls -F '#{session_name}  创建于 #{t:session_created}' 2>/dev/null | grep "^loop-$name-" || echo "  （没有在跑的）"
+  echo "认领："
+  (cd "$target" && cmd_claims) | sed 's/^/  /'
+}
+
+cmd_doctor() {
+  local target=${1:-} bad=0 f repo
+  [[ -n $target ]] || die "用法：loop-sdlc doctor <目标仓库>"
+  check() {
+    if eval "$2" >/dev/null 2>&1; then echo "✓ $1"; else
+      echo "✗ $1"
+      bad=$((bad + 1))
+    fi
+  }
+  for f in CLAUDE.md AGENTS.md LESSONS.md docs/standards.md docs/decisions.md docs/contributors.md \
+    docs/environments.md docs/loops/issues.md docs/loops/feedback.md docs/loops/retro.md .claude/settings.json; do
+    check "$f" "[[ -s '$target/$f' ]]"
+  done
+  if grep -q 'TODO' "$target/AGENTS.md" "$target/docs/environments.md" 2>/dev/null; then
+    echo "✗ AGENTS.md 或 docs/environments.md 还有 TODO"
+    bad=$((bad + 1))
+  else
+    echo "✓ 没有未填的 TODO"
+  fi
+  check "claude 在 PATH 上" "command -v claude"
+  check "tmux 在 PATH 上" "command -v tmux"
+  check "loop-sdlc 在 PATH 上（agent 要调用）" "command -v loop-sdlc"
+  check "gh 已登录" "gh auth status"
+  repo=$(cd "$target" && gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || repo=""
+  if [[ -n $repo ]]; then
+    check "GitHub 标签齐全（$repo）" "[[ \$(gh label list --repo '$repo' --limit 200 --json name -q '.[].name' | grep -cxE 'triaged|in-progress|needs-info|awaiting-confirmation|regression') == 5 ]]"
+  else
+    echo "✗ 读不到目标仓库的 GitHub 地址"
+    bad=$((bad + 1))
+  fi
+  echo "问题：$bad 项"
+  ((bad == 0))
+}
+
+main() {
+  local cmd=${1:-help}
+  (($#)) && shift
+  case $cmd in
+  install | labels | doctor | start | stop | status | claim | heartbeat | release | claims) "cmd_$cmd" "$@" ;;
+  test-lock) cmd_test_lock "$@" ;;
+  help | -h | --help) usage ;;
+  *)
+    usage >&2
+    exit 1
+    ;;
+  esac
+}
+
+main "$@"
