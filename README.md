@@ -7,7 +7,7 @@
 - **`template/`**：装进目标仓库的规则文件和三个 loop 的任务说明
 - **`bin/loop-sdlc`**：一个小工具，负责安装模板、建 GitHub 标签、在 tmux 里启动 loop，以及 loop 运行中要用的认领和测试锁
 
-> **状态**：模板和工具已经写好，`tests/run.sh` 用假的 gh、tmux、claude 测过。**还没有在真实项目上让 Claude Code 跑过完整的一轮 loop**，第一次使用时请盯着看。
+> **状态**：`tests/run.sh` 用假的 gh、tmux、claude 测过。2026-10-13 在 [loop-sdlc-textkit](https://github.com/zx3332352/loop-sdlc-textkit)（textkit 副本，5 个预设 issue）上用 `claude-sonnet-5-5 --effort high` 实际跑了 issues loop 三轮：分诊结论全部正确（缺陷、重复、需求、信息不足、中转站广告）；缺陷 PR 的测试撤回修复后真的失败；合并后 @ 提交人，提交人确认后才关闭；只开 draft PR。feedback 和 retro 两个 loop 还没在真实项目上跑过。
 
 ## 四个部分
 
@@ -64,7 +64,7 @@ magpie 的 loop prompt 只有几句话，起作用的是环境和标准。loop �
 - **循环任务几天后会自动过期**（以 Claude Code 创建任务时的提示为准），过期后重新 start。`loop-sdlc status` 能看到会话还在不在，看不到 loop 是否过期，要 attach 进去看。
 - **一个 loop 是串行的。** loop 只在会话空闲时触发，所以 issue loop 每轮最多做一个改代码的任务。
 - **记忆按目录区分。** 三个 loop 都从目标仓库主目录启动，读写同一份 Claude Code 记忆；任务在会话里自己建的 worktree 中完成。
-- **第一次启动** Claude Code 可能问是否信任这个目录、是否允许某些命令，attach 进去确认一次。
+- **第一次启动**要 attach 进去确认两个对话框：信任这个目录；用了 `--permission-mode bypassPermissions` 时还有一个 Bypass Permissions 警告。确认之前 loop 不会开始。bypass 模式下 `.claude/settings.json` 的 deny 仍然生效（实测 `git tag` 被拒）。
 
 ## 放权
 
