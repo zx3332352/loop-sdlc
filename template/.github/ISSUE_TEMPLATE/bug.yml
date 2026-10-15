@@ -1,0 +1,39 @@
+name: 缺陷
+description: 与预期不符的行为
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: 版本号或 commit
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: 平台和界面
+      description: 例如 macOS 15 + GUI、Windows 11 + CLI、Linux + Web（Chrome）
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1.
+        2.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望和实际
+      description: 期望看到什么，实际看到什么
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志、报错原文、截图
+      description: 原样粘贴，不要转述
+      render: text
