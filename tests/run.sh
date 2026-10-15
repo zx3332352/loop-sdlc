@@ -70,6 +70,14 @@ echo "我的决策" >>"$repo/docs/decisions.md"
 expect "受管文件恢复成模板" "cmp -s $M/rules.md $T/rules.bak && grep -q '更新：docs/loop-sdlc/rules.md' $T/out3"
 expect "模板里已经没有的受管文件被删掉" "[[ ! -e $M/old.md ]] && grep -q '删除（模板里已经没有）：docs/loop-sdlc/old.md' $T/out3"
 expect "项目的文件不动" "grep -q 'make test' $repo/AGENTS.md && grep -q '我的教训' $repo/LESSONS.md && grep -q '我的决策' $repo/docs/decisions.md && grep -q '跳过（已存在，内容归项目）：AGENTS.md' $T/out3"
+G=$repo/.claude/agents
+echo "被改坏" >>"$G/loop-verifier.md"
+echo "旧版才有" >"$G/loop-old.md"
+echo "项目自己的 agent" >"$G/mine.md"
+"$BIN" install "$repo" >"$T/out3b"
+expect "受管的 loop subagent 恢复成模板、旧的删掉" "! grep -q 被改坏 $G/loop-verifier.md && [[ ! -e $G/loop-old.md ]] && grep -q '删除（模板里已经没有）：.claude/agents/loop-old.md' $T/out3b"
+expect "项目自己的 subagent 不动" "grep -q 项目自己的 $G/mine.md"
+expect "subagent 的项目名被替换" "grep -q 'demo 的验证者' $G/loop-verifier.md && grep -q 'model: claude-sonnet-5-5' $G/loop-developer.md"
 expect "--force 已经没有了" "! '$BIN' install --force 2>/dev/null"
 
 # 项目原来就有自己的 AGENTS.md、CLAUDE.md：只在末尾加导入行，加一次
@@ -98,7 +106,7 @@ rm "$repo/AGENTS.md" "$repo/CLAUDE.md" "$S" "$repo/LESSONS.md" "$repo/docs/decis
 # doctor
 "$BIN" doctor "$repo" >"$T/doc1"
 expect "doctor 发现没填的 TODO、产品定位、CI、标签" "[[ \$(grep -c '^✗' $T/doc1) == 4 ]] && grep -q '✗ docs/decisions.md 写了产品定位' $T/doc1 && grep -q '✗ GitHub 标签齐全' $T/doc1"
-sed -i 's/TODO/make test/g' "$repo/AGENTS.md" "$repo/docs/environments.md"
+sed -i 's/TODO/make test/g' "$repo/AGENTS.md" "$repo/docs/environments.md" "$repo/docs/verify.md"
 sed -i '/^## 产品定位/a 给写作者用的文本工具' "$repo/docs/decisions.md"
 mkdir -p "$repo/.github/workflows" && touch "$repo/.github/workflows/ci.yml"
 "$BIN" labels me/demo | sed -n 's/^标签：//p' >"$T/gh-labels"

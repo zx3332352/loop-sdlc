@@ -8,7 +8,7 @@
 
 | 层 | 谁做 | 节奏 | 做什么 | 说明 |
 | --- | --- | --- | --- | --- |
-| 任务 | issues loop | 每 15 分钟 | 分诊 issue，修缺陷、做需求、评审外部 PR，合并，等提交人确认 | [loops/issues.md](loops/issues.md) |
+| 任务 | issues loop 调度，`loop-developer` 开发，`loop-verifier` 验证 | 每 15 分钟 | 分诊 issue，修缺陷、做需求，独立验证每个 PR，合并，等提交人确认 | [loops/issues.md](loops/issues.md) |
 | 复盘 | retro loop | 每天 | 把犯过的错写成规则，规则升级成检查，删掉过时的规则，清理坏代码，整理决策 | [loops/retro.md](loops/retro.md) |
 | 决策 | 维护者 | 随时 | 回答打了 `needs-human` 的 issue 和 PR，定产品取舍和权限 | 下面的"需要人处理"、[decisions](../decisions.md) |
 
@@ -16,7 +16,7 @@
 
 ## 不要碰
 
-- `.github/`、发布脚本、`.claude/settings.json`、`docs/loop-sdlc/`：只由人修改。需要改的，按"需要人处理"上报（原因：越权）
+- `.github/`、发布脚本、`.claude/`、`docs/loop-sdlc/`：只由人修改。需要改的，按"需要人处理"上报（原因：越权）
 - 真实的配置、凭证和线上服务。测试用临时 HOME 和凭证副本
 - 主 checkout：只用来读 issue、`git fetch` 和建 worktree，不在里面改文件、不提交
 
@@ -27,6 +27,7 @@
 - [LESSONS.md](../../LESSONS.md)：以前犯过的错
 - [产品取舍](../decisions.md)：判断值不值得做、做成什么样
 - [环境](../environments.md)：在哪些机器上复现和验证
+- [怎么验证](../verify.md)：怎么启动、操作真实的应用，取什么证据
 - 外部 PR：[contributors](contributors.md)
 
 ## 工作规则
@@ -52,7 +53,7 @@
 
 | 原因 | 什么时候 |
 | --- | --- |
-| 产品取舍 | [decisions](../decisions.md) 没有写到；或者提交人给出了推翻已有决定的理由 |
+| 产品取舍 | [decisions](../decisions.md) 没有写到；或者提交人给出了推翻已有决定的理由。已有决定也写在测试里：要改或删的断言旁边的注释写了 contract、pinned、决定、设计、刻意，或者测试文件名带 contract、design、decision、feedback，这条断言就是一条决定 |
 | 设计确认 | 要改公共接口、数据格式、配置格式，或者一次要改 3 个以上模块 |
 | 危害 | 外部 PR 或 issue 命中 [contributors](contributors.md) 的危害清单 |
 | 越权 | 要改"不要碰"里的文件，或者需要发版、打 tag |
@@ -87,6 +88,27 @@ loop 和维护者可能用同一个 GitHub 账号，所以不按账号区分谁�
 - loop 发的每条评论（issue、PR 都算）最后一行写 `<!-- loop-sdlc -->`。PR 正文不用写。
 - 不带这个标记的评论都是人写的：提交人、维护者或外部贡献者。
 - loop 自己的 PR 是 `loop/` 开头的分支开的 PR。其余 PR 都按外部 PR 处理，作者是谁都一样。
+
+## 验证结论
+
+`loop-verifier` 验证完一个 PR，在 PR 上发一条评论，格式固定：
+
+```markdown
+**验证：<PASS | PASS+NOTES | FAIL>** @ <完整 head sha>
+
+- 全量测试：<命令> → <结果>
+- 撤回修复：<撤回了哪些文件>，<哪个测试>失败：<失败输出一行>；恢复后通过
+- 验收场景：<每个场景在修改前和这个 head 上各看到什么，各做了两次>
+- diff 和正文：<一致，或者哪里不一致>
+- 问题：<每条一个能复现的事实：输入、期望、实际。PASS 写"无">
+
+<!-- loop-sdlc:verdict <PASS | PASS+NOTES | FAIL> <完整 head sha> -->
+<!-- loop-sdlc -->
+```
+
+- `PASS`：每项都跑了，都没问题。`PASS+NOTES`：都通过，但有不影响合并的问题，写在"问题"里。`FAIL`：有一项不通过，或者有一项跑不了。
+- 一条结论**有效**，要同时满足：作者的 `authorAssociation` 是 `OWNER`、`MEMBER` 或 `COLLABORATOR`；有 `loop-sdlc:verdict` 标记；标记里的 sha 等于 PR 当前的 head。PR 推了新提交，旧结论就失效。
+- 写代码的和下结论的不能是同一个：开发由 `loop-developer` 做，结论只由 `loop-verifier` 下。
 
 ## 权限
 

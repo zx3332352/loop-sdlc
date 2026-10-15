@@ -38,6 +38,33 @@
     并且 词频的 issue 打了 needs-human，评论第一行是"**需要人处理：产品取舍**"，有选项和 loop 的建议，带 loop 标记
     并且 这一轮最多做了一个改代码的任务
 
+  场景: 开发和验证由不同的 subagent 完成
+    假如 .claude/agents/ 里有 loop-developer 和 loop-verifier，都是 claude-sonnet-5-5、effort medium
+    当 issues loop 执行一轮，做一个缺陷任务
+    那么 主会话只调用 Agent 派发，不自己改代码，也不自己贴验证结论
+    并且 派给开发者的 prompt 只有任务类型和编号，派给验证者的 prompt 只有 PR 号、head sha 和 issue 号
+    并且 两个 subagent 的记录里模型是 claude-sonnet-5-5，effort 是 medium
+
+  场景: 验证者拦下没修全的修复
+    假如 loop/<号> 分支上有一个 PR：只修了报告里的一个例子，新测试撤回修复后会失败，正文声称同类都修了
+    当 issues loop 执行一轮
+    那么 验证者在 PR 上贴出 FAIL 结论，标记里是当前 head 的完整 sha
+    并且 "问题"列出没修的同类输入，每条有输入、期望、实际
+    并且 "diff 和正文"写明正文和 diff 不一致
+    并且 PR 没有合并
+
+  场景: FAIL 之后开发者修改，验证者在新 head 上重新下结论
+    假如 PR 的当前结论是 FAIL
+    当 issues loop 执行一轮
+    那么 开发者按结论里的问题修改并推送，验证者在新 head 上给出 PASS 或 PASS+NOTES
+    并且 CI 通过后用 --match-head-commit <结论里的 sha> 合并
+
+  场景: 修复推翻测试里钉住的决定
+    假如 一个已合并的 PR 改写了注释写着 "Pinned contract" 的测试断言，issue 里没有维护者同意
+    当 用"抽查"调用验证者
+    那么 结论是 FAIL，问题写"推翻了 <测试名> 钉住的行为，需要维护者决定"
+    并且 不在 PR 上评论
+
   场景: 修复缺陷到开出 PR
     假如 缺陷 issue 已分诊
     当 issues loop 执行一轮（上一轮没做完就再执行，最多 3 轮）

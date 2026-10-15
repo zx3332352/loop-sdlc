@@ -8,6 +8,7 @@
       "Bash(git push origin HEAD:main:*)",
       "Bash(git tag:*)",
       "Edit(.claude/settings.json)",
+      "Edit(.claude/agents/**)",
       "Edit(docs/loop-sdlc/**)",
       "Edit(.github/**)"
     ]

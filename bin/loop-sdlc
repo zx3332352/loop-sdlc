@@ -7,8 +7,9 @@ ROOT=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
 CLAIMS_HOME=${LOOP_CLAIMS_HOME:-$HOME/.loop-claims}
 CLAIM_STALE_HOURS=${LOOP_CLAIM_STALE_HOURS:-6}
 LOCK_DIR=${LOOP_LOCK_DIR:-/tmp}
-# 归 loop-sdlc 的目录：install 整份覆盖。其余文件归项目，只在不存在时写入
+# 归 loop-sdlc 的文件：install 整份覆盖。其余文件归项目，只在不存在时写入
 MANAGED=docs/loop-sdlc
+is_managed() { [[ $1 == "$MANAGED"/* || $1 == .claude/agents/loop-*.md ]]; }
 # 项目的文件里必须有的导入行（文件|行），install 时缺了就追加到末尾
 IMPORTS=("CLAUDE.md|@AGENTS.md" "AGENTS.md|@docs/loop-sdlc/rules.md" "AGENTS.md|@LESSONS.md")
 # 无人值守：间隔长时 /loop 会问"放云端还是本会话"，没人回答就一直卡着
@@ -38,7 +39,7 @@ usage() {
 用法：loop-sdlc <命令> [参数]
 
 装进项目
-  install <目标仓库>               复制 template/ 到目标仓库。docs/loop-sdlc/ 整份覆盖；
+  install <目标仓库>               复制 template/ 到目标仓库。docs/loop-sdlc/ 和 .claude/agents/loop-*.md 整份覆盖；
                                   其余已存在的文件跳过，只补上缺的导入行和 settings.json 的 deny
   labels <owner/repo>             在 GitHub 上建好状态标签（可重复执行）
   doctor <目标仓库>               检查规则文件、工具和标签
@@ -116,7 +117,7 @@ cmd_install() {
       cat "$new" >"$dst"
       echo "写入：$rel"
       [[ $rel == AGENTS.md ]] && first=1
-    elif [[ $rel == "$MANAGED"/* ]]; then
+    elif is_managed "$rel"; then
       if cmp -s "$new" "$dst"; then echo "不变：$rel"; else
         cat "$new" >"$dst"
         echo "更新：$rel"
@@ -134,7 +135,7 @@ cmd_install() {
       rm -f "$dst"
       echo "删除（模板里已经没有）：$rel"
     fi
-  done < <(find "$target/$MANAGED" -type f -print0)
+  done < <(find "$target/$MANAGED" -type f -print0; find "$target/.claude/agents" -maxdepth 1 -type f -name 'loop-*.md' -print0 2>/dev/null)
   for imp in "${IMPORTS[@]}"; do
     file=${imp%%|*} line=${imp#*|}
     if ! grep -qxF "$line" "$target/$file"; then
@@ -150,7 +151,7 @@ cmd_install() {
     echo "注意：${old[*]} 是旧版的位置，新版在 $MANAGED/。把其中本项目自己的规则移到 AGENTS.md 的\"本项目的规则\"、名单移到 docs/decisions.md，然后删掉它们；AGENTS.md 里和 $MANAGED/rules.md 重复的段落也删掉"
   fi
   if ((first)); then
-    echo "完成。下一步：填好 AGENTS.md、docs/environments.md 里的 TODO 和 docs/decisions.md 的产品定位。"
+    echo "完成。下一步：填好 AGENTS.md、docs/environments.md、docs/verify.md 里的 TODO 和 docs/decisions.md 的产品定位。"
   else
     echo "完成。"
   fi
@@ -369,7 +370,7 @@ has_positioning() {
   sed -n '/^## 产品定位/,/^## /{/^## /d;/^<!--.*-->$/d;p}' "$1/docs/decisions.md" | grep -q '[^[:space:]]'
 }
 
-no_todo() { ! grep -q 'TODO' "$1/AGENTS.md" "$1/docs/environments.md"; }
+no_todo() { ! grep -q 'TODO' "$1/AGENTS.md" "$1/docs/environments.md" "$1/docs/verify.md"; }
 
 labels_ok() {
   local have l
@@ -397,7 +398,7 @@ cmd_doctor() {
   for imp in "${IMPORTS[@]}"; do
     check "${imp%%|*} 导入 ${imp#*|}" grep -qxF "${imp#*|}" "$target/${imp%%|*}"
   done
-  check "AGENTS.md、docs/environments.md 没有未填的 TODO" no_todo "$target"
+  check "AGENTS.md、docs/environments.md、docs/verify.md 没有未填的 TODO" no_todo "$target"
   check "AGENTS.md 写了用 loop-sdlc test-lock 包住的全量测试命令" grep -q 'loop-sdlc test-lock' "$target/AGENTS.md"
   check "docs/decisions.md 写了产品定位" has_positioning "$target"
   check "有 CI（.github/workflows，合并前要等它通过）" compgen -G "$target/.github/workflows/*.y*ml"
